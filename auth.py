@@ -1572,16 +1572,3 @@ def login_screen():
 
 
                                 )
-
-
-
-
-
-
-
-          # ---------------- FOOTER ----------------
-
-    st.markdown(
-    '<div class="footer"><b>Developed by Mukesh</b></div>',
-    unsafe_allow_html=True
-)

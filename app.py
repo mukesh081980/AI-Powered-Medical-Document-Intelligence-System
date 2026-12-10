@@ -411,66 +411,6 @@ div[data-testid="stMetricValue"] {
 
 }
 
-.developer-credit {
-
-    text-align: center;
-
-    padding: 14px 8px;
-
-    border-top: 1px solid rgba(255,255,255,.15);
-
-    margin-top: 18px;
-
-}
-
-.developer-credit p {
-
-    color: #C5D8E4 !important;
-
-    font-size: 16px;
-
-    font-weight: 600;
-
-    margin-bottom: 5px;
-
-}
-
-.developer-credit h4 {
-
-    color: #55D6CC !important;
-
-    font-size: 26px;
-
-    font-weight: 800;
-
-    margin: 5px 0;
-
-}
-
-.main-developer-credit {
-
-    text-align: center;
-
-    padding: 16px 10px 25px 10px;
-
-    color: #718096;
-
-    font-size: 20px;
-
-    font-weight: 650;
-
-}
-
-.main-developer-credit strong {
-
-    color: #087F8C;
-
-    font-size: 24px;
-
-    font-weight: 800;
-
-}
-
 @media (max-width: 700px) {
 
     .block-container {
@@ -1756,18 +1696,6 @@ st.sidebar.markdown("""
 For educational purposes only.
 
 """)
-
-st.sidebar.html(textwrap.dedent("""
-
-<div class="developer-credit">
-
-    <p>Developed by</p>
-
-    <h4>Mukesh</h4>
-
-</div>
-
-"""))
 
 # ============================================================
 
@@ -3420,14 +3348,6 @@ elif page == "⚙️ About & Privacy":
         "or emergencies. Always confirm results and medical decisions with a qualified "
         "healthcare professional."
     )
-
-    st.divider()
-    st.markdown("### Developer")
-    st.write("MediSimplify AI")
-    st.caption("Understand • Learn • Stay Informed")
-    st.markdown("**Developed by Mukesh**")
-
-
 # ============================================================
 # ADMIN USER MANAGEMENT
 # ============================================================
@@ -3632,12 +3552,6 @@ st.html(textwrap.dedent("""
         Always consult a qualified healthcare professional.
 
     </small>
-
-</div>
-
-<div class="main-developer-credit">
-
-    Developed by <strong>Mukesh</strong>
 
 </div>
 
