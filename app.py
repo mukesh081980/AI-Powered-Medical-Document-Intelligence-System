@@ -1,12 +1,6 @@
 import database
 import streamlit as st
-import database
-
-st.write("Database module loaded from:", database.__file__)
-st.write("Authentication function available:", hasattr(database, "authenticate_user"))
 import auth
-
-import streamlit as st
 
 from pypdf import PdfReader
 
@@ -733,16 +727,16 @@ def display_organized_report(report_text):
 def extract_patient_name(report_text):
     """Extract a name only when the PDF clearly labels it as patient name."""
     patterns = [
-        r"(?im)^\\s*patient\\s*name\\s*[:\\-]\\s*([A-Z][A-Za-z .'-]{1,80})\\s*$",
-        r"(?im)^\\s*name\\s*of\\s*patient\\s*[:\\-]\\s*([A-Z][A-Za-z .'-]{1,80})\\s*$",
-        r"(?im)^\\s*patient\\s*[:\\-]\\s*([A-Z][A-Za-z .'-]{1,80})\\s*$",
+        r"(?im)^\s*patient\s*name\s*[:\-]\s*([A-Z][A-Za-z .'-]{1,80})\s*$",
+        r"(?im)^\s*name\s*of\s*patient\s*[:\-]\s*([A-Z][A-Za-z .'-]{1,80})\s*$",
+        r"(?im)^\s*patient\s*[:\-]\s*([A-Z][A-Za-z .'-]{1,80})\s*$",
     ]
 
     for pattern in patterns:
         match = re.search(pattern, report_text)
 
         if match:
-            candidate = re.sub(r"\\s+", " ", match.group(1)).strip(" .:-")
+            candidate = re.sub(r"\s+", " ", match.group(1)).strip(" .:-")
 
             if candidate and len(candidate.split()) <= 6:
                 return candidate
@@ -1669,8 +1663,6 @@ page = st.sidebar.radio(
     key="navigation"
 
 )
-st.sidebar.write(f"DEBUG - Selected page: {page!r}")
-
 st.sidebar.divider()
 
 st.sidebar.markdown("""
@@ -3538,21 +3530,12 @@ if page == "Admin User Management":
 st.divider()
 
 st.html(textwrap.dedent("""
-
 <div class="footer">
-
     <h4 style="color:#087F8C;">MediSimplify AI</h4>
-
     <p>Understand • Learn • Stay Informed</p>
-
     <small>
-
         AI-generated educational information only.
-
         Always consult a qualified healthcare professional.
-
     </small>
-
 </div>
-
 """))
