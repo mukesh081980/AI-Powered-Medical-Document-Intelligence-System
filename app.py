@@ -1,7 +1,7 @@
 import database
 import streamlit as st
 import auth
-
+import plotly.express as px
 from pypdf import PdfReader
 
 import pymupdf
@@ -9,6 +9,7 @@ import pymupdf
 from PIL import Image
 
 from google import genai
+from handwriting_service import extract_handwritten_document
 
 from dotenv import load_dotenv
 
@@ -26,6 +27,8 @@ from xml.sax.saxutils import escape
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
 from reportlab.lib.styles import getSampleStyleSheet
+
+
 
 # ============================================================
 
@@ -2370,8 +2373,11 @@ elif page == "📄 Medical Report Analysis":
     with st.container(border=True):
 
         st.subheader("Upload your medical report")
-        st.caption("Supported formats: PDF, JPG, JPEG and PNG. "
-                   "Scanned documents and images are processed using Gemini OCR.")
+        st.caption(
+            "Supported formats: PDF, JPG, JPEG and PNG. Use the first "
+            "uploader for typed or printed reports and the second uploader "
+            "for handwritten prescriptions or doctor notes."
+        )
 
         uploaded_file = st.file_uploader(
             "Choose your medical report",
@@ -2383,25 +2389,68 @@ elif page == "📄 Medical Report Analysis":
             )
         )
 
-    extracted_text = ""
+        st.divider()
+        st.subheader("Handwritten Prescription / Doctor Notes")
+        st.caption(
+            "Use this uploader for handwritten prescriptions, handwritten "
+            "doctor notes, or handwritten clinical records."
+        )
 
-    if uploaded_file:
+        handwritten_file = st.file_uploader(
+            "Choose a handwritten document",
+            type=["pdf", "jpg", "jpeg", "png"],
+            key="handwritten_medical_document",
+            help=(
+                "Handwriting recognition uses Gemini. Unclear words should "
+                "remain marked as unclear rather than being guessed."
+            )
+        )
+
+    extracted_text = ""
+    ocr_pages = 0
+
+    if uploaded_file and handwritten_file:
+        st.error(
+            "Please upload only one document at a time. Remove one file "
+            "before continuing."
+        )
+        st.stop()
+
+    if uploaded_file or handwritten_file:
 
         try:
-
             with st.spinner("Reading your medical document..."):
-
-                extracted_text, ocr_pages = extract_medical_document_text(
-
-                    uploaded_file
-
-                )
+                if handwritten_file:
+                    extracted_text = extract_handwritten_document(
+                        handwritten_file
+                    )
+                    if not isinstance(extracted_text, str):
+                        raise TypeError(
+                            "The handwriting service returned an unexpected result."
+                        )
+                    extracted_text = extracted_text.strip()
+                    if (
+                        extracted_text.startswith("Document processing error:")
+                        or extracted_text == "Unsupported file format."
+                    ):
+                        raise RuntimeError(extracted_text)
+                    ocr_pages = 1
+                else:
+                    extracted_text, ocr_pages = extract_medical_document_text(
+                        uploaded_file
+                    )
 
         except Exception as error:
-
             st.error(f"Unable to read the uploaded document: {error}")
-
             st.stop()
+
+        if handwritten_file:
+            st.warning(
+                "Handwriting recognition can misread medicine names, "
+                "strengths and instructions. Do not use the extracted text "
+                "to take or change medication. Confirm every medicine name, "
+                "dose and instruction with the prescribing doctor or pharmacist."
+            )
 
         if not extracted_text.strip():
 
@@ -2415,19 +2464,22 @@ elif page == "📄 Medical Report Analysis":
 
             st.stop()
 
-        if ocr_pages:
-
+        if handwritten_file:
+            st.success("Handwritten document processed. Please review every extracted word carefully.")
+        elif ocr_pages:
             st.success(
-
                 f"Document read successfully. OCR was used on "
-
                 f"{ocr_pages} page(s)/image(s)."
-
             )
-
         else:
-
             st.success("PDF text extracted successfully.")
+
+        if handwritten_file:
+            st.info(
+                "Any medicine name, strength, dosage, frequency or duration "
+                "marked [Unclear] or appearing uncertain must be checked "
+                "against the original prescription by a doctor or pharmacist."
+            )
 
         with st.expander("View Extracted Document Text"):
 
@@ -2443,7 +2495,7 @@ elif page == "📄 Medical Report Analysis":
 
         if st.button(
 
-            "✨ Simplify Medical Report",
+            "✨ Simplify Handwritten Notes" if handwritten_file else "✨ Simplify Medical Report",
 
             type="primary",
 
@@ -2755,6 +2807,11 @@ This explanation is for educational purposes only and is not a medical diagnosis
 
                     "patient": patient_name,
 
+                    "source": (
+                        "Handwritten document" if handwritten_file
+                        else "Medical report"
+                    ),
+
                     "date": str(
 
                         st.session_state.get("report_date", date.today())
@@ -3021,7 +3078,8 @@ doctor or pharmacist.
 
             with st.expander(
 
-                f"Report {index} | {item['patient']} | {item['created_at']}"
+                f"Report {index} | {item['patient']} | "
+                f"{item.get('source', 'Medical report')} | {item['created_at']}"
 
             ):
 
