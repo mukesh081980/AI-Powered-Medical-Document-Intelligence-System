@@ -1,4 +1,3 @@
-
 import os
 import fitz
 import streamlit as st
@@ -8,10 +7,51 @@ from io import BytesIO
 from google import genai
 
 
-def extract_handwritten_document(uploaded_file):
+def _clean_prescription_text(text):
+    """Remove uncertainty labels and the separate unclear-text section."""
+    if not text:
+        return ""
 
+    cleaned_lines = []
+    skip_unclear_section = False
+
+    for raw_line in str(text).splitlines():
+        line = raw_line.strip()
+
+        # Stop listing unreadable text; user wants readable prescription details only.
+        if line.lstrip("#").strip().lower() in {
+            "unclear handwriting",
+            "unreadable text",
+            "unclear text"
+        }:
+            skip_unclear_section = True
+            continue
+
+        if skip_unclear_section:
+            if line.startswith("#"):
+                skip_unclear_section = False
+            else:
+                continue
+
+        # Omit uncertainty placeholders rather than displaying them.
+        if "[unclear" in line.lower() or "verify with doctor" in line.lower():
+            continue
+
+        # Remove empty medicine headings left behind if an entry was omitted.
+        if line.lower().startswith("### medicine") and line.lower().endswith(
+            ("(unclear)", "[unclear]")
+        ):
+            continue
+
+        cleaned_lines.append(raw_line)
+
+    cleaned = "\n".join(cleaned_lines)
+    cleaned = cleaned.replace("\n\n\n", "\n\n").strip()
+    return cleaned
+
+
+def extract_handwritten_document(uploaded_file):
     try:
-        # Get Gemini API key
         api_key = os.getenv("GEMINI_API_KEY")
 
         if not api_key:
@@ -24,67 +64,44 @@ def extract_handwritten_document(uploaded_file):
             return "Document processing error: Gemini API key not found."
 
         client = genai.Client(api_key=api_key)
-
         file_bytes = uploaded_file.getvalue()
         file_type = uploaded_file.type
 
-        # Read PDF pages or image
         if file_type == "application/pdf":
-
-            pdf_document = fitz.open(
-                stream=file_bytes,
-                filetype="pdf"
-            )
-
+            pdf_document = fitz.open(stream=file_bytes, filetype="pdf")
             pages = []
-
-            for page in pdf_document:
-
-                pix = page.get_pixmap(
-                    matrix=fitz.Matrix(2, 2),
-                    alpha=False
-                )
-
-                image = Image.open(
-                    BytesIO(pix.tobytes("png"))
-                ).convert("RGB")
-
-                pages.append(image)
-
-            pdf_document.close()
+            try:
+                for page in pdf_document:
+                    pix = page.get_pixmap(
+                        matrix=fitz.Matrix(2, 2),
+                        alpha=False
+                    )
+                    image = Image.open(
+                        BytesIO(pix.tobytes("png"))
+                    ).convert("RGB")
+                    pages.append(image)
+            finally:
+                pdf_document.close()
 
         elif file_type.startswith("image/"):
-
-            image = Image.open(
-                BytesIO(file_bytes)
-            ).convert("RGB")
-
+            image = Image.open(BytesIO(file_bytes)).convert("RGB")
             pages = [image]
-
         else:
             return "Unsupported file format."
 
         results = []
 
         for page_number, image in enumerate(pages, start=1):
-
             prompt = """
-You are MediSimplify AI, a medical handwriting extraction assistant.
+You are MediSimplify AI. Read this handwritten prescription and extract
+the information that is clearly visible.
 
-Carefully read the handwritten medical prescription.
+Return ONLY the prescription details. Do not add cautions, warnings,
+disclaimers, medical advice, explanations, or a separate unclear-text section.
 
-Extract only information that is actually visible.
-Never guess medicine names, strengths, dosages or instructions.
+Use this simple format:
 
-Return the extracted information using EXACTLY this structure:
-
-## Prescription Overview
-
-Write a short description of the document.
-
-## Medicines
-
-For every medicine, use this format:
+## Prescription Details
 
 ### Medicine 1
 - Medicine Name:
@@ -94,41 +111,16 @@ For every medicine, use this format:
 - Duration:
 - Food Instructions:
 
-Repeat for each medicine found.
+Add another medicine section only for another medicine that can be read
+clearly. Include only fields that are legible in the prescription.
+Include the doctor's written instructions, tests, or follow-up details
+only when they are clearly visible.
 
-If a detail is not visible, write "Not clearly mentioned".
-If a medicine name is uncertain, write "[Unclear - verify with doctor]".
-
-## Doctor's Instructions
-
-List observations and instructions written by the doctor.
-
-## Tests Mentioned
-
-List any medical tests written in the prescription.
-
-If no tests are mentioned, write "None clearly mentioned".
-
-## Follow-up Instructions
-
-List follow-up dates or instructions, if visible.
-
-## Unclear Handwriting
-
-List every word or detail that could not be read confidently.
-
-If everything is readable, write "No major unclear text identified".
-
-IMPORTANT SAFETY RULES:
-
-1. Do not invent any medicine or dosage.
-2. Preserve the original handwritten meaning.
-3. Do not convert unclear handwriting into a guessed medicine name.
-4. Do not recommend additional medicines.
-5. Do not suggest changing prescribed treatment.
-6. Separate extracted information from interpretation.
-7. Do not provide a diagnosis.
-8. Return clean Markdown only.
+Do not guess or complete unclear handwriting. If a medicine name or
+instruction cannot be read confidently, omit that medicine/detail instead
+of writing an uncertainty label. Do not replace omitted details with
+"Not clearly mentioned". Preserve readable wording, numbers, and units.
+Return clean Markdown only.
 """
 
             response = client.models.generate_content(
@@ -136,14 +128,11 @@ IMPORTANT SAFETY RULES:
                 contents=[prompt, image]
             )
 
-            page_text = (response.text or "").strip()
+            page_text = _clean_prescription_text(response.text or "")
+            if page_text:
+                results.append(f"## Page {page_number}\n\n{page_text}")
 
-            results.append(
-                f"## Page {page_number}\n\n{page_text}"
-            )
-
-        return "\n\n".join(results)
+        return "\n\n".join(results).strip()
 
     except Exception as e:
-
         return f"Document processing error: {str(e)}"

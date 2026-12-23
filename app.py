@@ -2401,8 +2401,8 @@ elif page == "📄 Medical Report Analysis":
             type=["pdf", "jpg", "jpeg", "png"],
             key="handwritten_medical_document",
             help=(
-                "Handwriting recognition uses Gemini. Unclear words should "
-                "remain marked as unclear rather than being guessed."
+                "Upload a handwritten prescription or doctor's note. "
+                "Only readable prescription details will be displayed."
             )
         )
 
@@ -2444,14 +2444,6 @@ elif page == "📄 Medical Report Analysis":
             st.error(f"Unable to read the uploaded document: {error}")
             st.stop()
 
-        if handwritten_file:
-            st.warning(
-                "Handwriting recognition can misread medicine names, "
-                "strengths and instructions. Do not use the extracted text "
-                "to take or change medication. Confirm every medicine name, "
-                "dose and instruction with the prescribing doctor or pharmacist."
-            )
-
         if not extracted_text.strip():
 
             st.warning(
@@ -2465,7 +2457,7 @@ elif page == "📄 Medical Report Analysis":
             st.stop()
 
         if handwritten_file:
-            st.success("Handwritten document processed. Please review every extracted word carefully.")
+            st.success("Prescription details extracted successfully.")
         elif ocr_pages:
             st.success(
                 f"Document read successfully. OCR was used on "
@@ -2473,13 +2465,6 @@ elif page == "📄 Medical Report Analysis":
             )
         else:
             st.success("PDF text extracted successfully.")
-
-        if handwritten_file:
-            st.info(
-                "Any medicine name, strength, dosage, frequency or duration "
-                "marked [Unclear] or appearing uncertain must be checked "
-                "against the original prescription by a doctor or pharmacist."
-            )
 
         with st.expander("View Extracted Document Text"):
 
@@ -2773,15 +2758,20 @@ This explanation is for educational purposes only and is not a medical diagnosis
 
                 progress.progress(20)
 
-                status.info("Step 2 of 3: Analysing the report with AI...")
-
-                response = client.models.generate_content(model=GEMINI_MODEL, contents=prompt)
-
-                report_text = clean_report_markdown(
-
-                    response.text or ""
-
-                )
+                if handwritten_file:
+                    status.info("Step 2 of 3: Preparing the extracted prescription details...")
+                    # Keep the handwritten output as extracted; do not turn it into
+                    # a general medical-report explanation with extra cautions.
+                    report_text = clean_report_markdown(extracted_text)
+                else:
+                    status.info("Step 2 of 3: Analysing the report with AI...")
+                    response = client.models.generate_content(
+                        model=GEMINI_MODEL,
+                        contents=prompt
+                    )
+                    report_text = clean_report_markdown(
+                        response.text or ""
+                    )
 
                 if not report_text.strip():
 
