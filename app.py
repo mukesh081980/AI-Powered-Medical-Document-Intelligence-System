@@ -1,6 +1,12 @@
 import database
 import streamlit as st
 import auth
+from multilingual_service import (
+    get_language_names,
+    get_language_instruction,
+    translate_ui_text,
+    translate_medical_text
+)
 import plotly.express as px
 from pypdf import PdfReader
 
@@ -27,6 +33,7 @@ from xml.sax.saxutils import escape
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
 
 from reportlab.lib.styles import getSampleStyleSheet
+
 
 
 
@@ -531,6 +538,14 @@ default_values = {
 
     "latest_medicine_text": "",
 
+    "latest_report_text_english": "",
+
+    "latest_medicine_text_english": "",
+
+    "latest_report_is_ocr": False,
+
+    "latest_output_language": "English",
+
     "report_history": [],
 
     "chat_history": [],
@@ -589,7 +604,7 @@ GEMINI_MODEL = "gemini-2.5-flash"
 
 # ============================================================
 
-def create_pdf(report_text):
+def create_pdf(report_text, language="English"):
 
     buffer = BytesIO()
 
@@ -832,7 +847,8 @@ def extract_medical_document_text(uploaded_file):
             ).convert("RGB")
 
             try:
-
+                # OCR must transcribe the original document faithfully.
+                # Language selection applies to AI explanations, not OCR text.
                 ocr_response = client.models.generate_content(
 
                     model=GEMINI_MODEL,
@@ -913,10 +929,10 @@ def extract_medical_document_text(uploaded_file):
 
     return "\n\n".join(extracted_parts).strip(), ocr_pages
 
+
 def generate_medicine_information(medicine_name):
 
     medicine_prompt = f"""
-
 You are MediSimplify AI. Explain the medicine named:
 
 {medicine_name}
@@ -924,34 +940,38 @@ You are MediSimplify AI. Explain the medicine named:
 Use simple, cautious educational language and provide:
 
 1. What this medicine is generally used for.
-
 2. Common side effects, if well established.
-
 3. Important precautions and interactions to discuss with a pharmacist or doctor.
-
 4. When a person should seek urgent medical help for a serious reaction.
 
 Do not infer why this particular user takes it.
-
 Do not give a dose or prescribe it.
-
 Do not recommend starting, stopping or changing it.
-
 Do not claim it is suitable for the user.
 
 If the medicine name is ambiguous, explain that the exact spelling
-
 or active ingredient needs to be confirmed.
 
 State that medicine information must be checked with a qualified
-
 healthcare professional.
-
 """
 
-    response = client.models.generate_content(model=GEMINI_MODEL, contents=medicine_prompt)
+    
 
-    return response.text or ""
+    response = client.models.generate_content(
+        model=GEMINI_MODEL,
+        contents=medicine_prompt
+    )
+
+    english_text = response.text or ""
+    st.session_state.latest_medicine_text_english = english_text
+    return translate_medical_text(
+        english_text,
+        st.session_state.get("selected_language", "English"),
+        client,
+        GEMINI_MODEL
+    )
+
 
 # ============================================================
 
@@ -980,6 +1000,101 @@ if not verified_user:
 
 st.session_state["user"] = verified_user
 current_user = verified_user
+
+# One language selector shared by Admin, Doctor and Patient accounts.
+with st.sidebar:
+    _saved_language = st.session_state.get("selected_language", "English")
+    st.markdown(translate_ui_text("### 🌐 Language Settings", _saved_language, client, GEMINI_MODEL))
+    selected_language = st.selectbox(
+        translate_ui_text("Choose your preferred language", _saved_language, client, GEMINI_MODEL),
+        get_language_names(),
+        index=0,
+        key="selected_language"
+    )
+
+# Keep already-generated AI explanations in sync when the user changes language.
+# Original OCR/transcription is intentionally left untouched.
+if selected_language != st.session_state.get("latest_output_language", "English"):
+    if (st.session_state.get("latest_report_text_english")
+            and not st.session_state.get("latest_report_is_ocr", False)):
+        st.session_state.latest_report_text = translate_medical_text(
+            st.session_state.latest_report_text_english,
+            selected_language, client, GEMINI_MODEL
+        )
+    if st.session_state.get("latest_medicine_text_english"):
+        st.session_state.latest_medicine_text = translate_medical_text(
+            st.session_state.latest_medicine_text_english,
+            selected_language, client, GEMINI_MODEL
+        )
+    st.session_state.latest_output_language = selected_language
+
+# Translate interface controls and short UI copy. Uploaded text, OCR output,
+# dataframes and generated medical explanations are deliberately not rewritten.
+def _install_ui_translation(language):
+    if language == "English":
+        return
+
+    import functools
+
+    def _translate_value(value):
+        if isinstance(value, str):
+            # Long or report-like text is content, not interface chrome.
+            if len(value) > 2400 or "REPORT EXPLANATION:" in value or "USER QUESTION:" in value:
+                return value
+            return translate_ui_text(value, language, client, GEMINI_MODEL)
+        return value
+
+    def _wrap_method(obj, method_name, translate_options=False, translate_markup=False):
+        original = getattr(obj, method_name, None)
+        if original is None or getattr(original, "_medi_translated", False):
+            return
+
+        @functools.wraps(original)
+        def wrapped(*args, **kwargs):
+            args = list(args)
+            if args and not translate_markup:
+                args[0] = _translate_value(args[0])
+            for key in ("label", "placeholder", "help"):
+                if key in kwargs and isinstance(kwargs[key], str):
+                    kwargs[key] = _translate_value(kwargs[key])
+            if translate_options and len(args) > 1 and isinstance(args[1], (list, tuple)):
+                # format_func changes only the visible label; original option values
+                # remain intact for page routing and session-state keys.
+                kwargs.setdefault("format_func", lambda value: _translate_value(value) if isinstance(value, str) else value)
+            if translate_markup and args and isinstance(args[0], str):
+                value = args[0]
+                # Translate short, clearly presentational Markdown/HTML only.
+                # Never translate report output, chat content, or patient-banner data.
+                if method_name == "markdown":
+                    static_markdown = value.lstrip().startswith(("#", "**", "- "))
+                    if (len(value) > 900 or "## Simple Summary" in value or
+                        "REPORT EXPLANATION" in value or "patient-banner" in value or
+                        not static_markdown or (len(value) > 180 and not value.lstrip().startswith("#"))):
+                        return original(*args, **kwargs)
+                if method_name == "html" and (len(value) > 3500 or "patient-banner" in value):
+                    return original(*args, **kwargs)
+                args[0] = _translate_value(value)
+            return original(*args, **kwargs)
+
+        wrapped._medi_translated = True
+        setattr(obj, method_name, wrapped)
+
+    simple_methods = [
+        "title", "header", "subheader", "caption", "info", "success", "warning",
+        "error", "exception", "button", "text_input", "text_area", "number_input",
+        "date_input", "file_uploader", "form_submit_button", "chat_input", "spinner",
+        "expander", "metric", "slider", "checkbox", "download_button"
+    ]
+    option_methods = ["selectbox", "radio"]
+    for target in (st, st.sidebar):
+        for name in simple_methods:
+            _wrap_method(target, name)
+        _wrap_method(target, "radio", translate_options=True)
+        _wrap_method(target, "selectbox")
+        _wrap_method(target, "markdown", translate_markup=True)
+        _wrap_method(target, "html", translate_markup=True)
+
+_install_ui_translation(selected_language)
 
 # Allow only Admin into the existing application for now
 
@@ -2763,15 +2878,26 @@ This explanation is for educational purposes only and is not a medical diagnosis
                     # Keep the handwritten output as extracted; do not turn it into
                     # a general medical-report explanation with extra cautions.
                     report_text = clean_report_markdown(extracted_text)
+                    st.session_state.latest_report_text_english = ""
+                    st.session_state.latest_report_is_ocr = True
                 else:
+                    st.session_state.latest_report_is_ocr = False
                     status.info("Step 2 of 3: Analysing the report with AI...")
                     response = client.models.generate_content(
                         model=GEMINI_MODEL,
                         contents=prompt
                     )
-                    report_text = clean_report_markdown(
+                    english_report_text = clean_report_markdown(
                         response.text or ""
                     )
+                    st.session_state.latest_report_text_english = english_report_text
+                    report_text = translate_medical_text(
+                        english_report_text,
+                        st.session_state.get("selected_language", "English"),
+                        client,
+                        GEMINI_MODEL
+                    )
+                    report_text = clean_report_markdown(report_text)
 
                 if not report_text.strip():
 
@@ -2789,7 +2915,12 @@ This explanation is for educational purposes only and is not a medical diagnosis
 
                 st.session_state.latest_report_text = report_text
 
+                st.session_state.latest_output_language = st.session_state.get(
+                    "selected_language", "English"
+                )
+
                 st.session_state.latest_medicine_text = ""
+                st.session_state.latest_medicine_text_english = ""
 
                 st.session_state.chat_history = []
 
@@ -2864,10 +2995,14 @@ doctor or pharmacist.
 
                         )
 
-                        st.session_state.latest_medicine_text = (
-
+                        st.session_state.latest_medicine_text_english = (
                             medicine_response.text or ""
-
+                        )
+                        st.session_state.latest_medicine_text = translate_medical_text(
+                            st.session_state.latest_medicine_text_english,
+                            st.session_state.get("selected_language", "English"),
+                            client,
+                            GEMINI_MODEL
                         )
 
                     except Exception as medicine_error:
@@ -3025,9 +3160,8 @@ doctor or pharmacist.
         with col2:
 
             pdf_file = create_pdf(
-
-                st.session_state.latest_report_text
-
+                st.session_state.latest_report_text,
+                st.session_state.get("selected_language", "English")
             )
 
             st.download_button(
@@ -3253,7 +3387,7 @@ You are MediSimplify AI.
 Answer the user's question using the report explanation below.
 
 Rules:
-1. Use simple English.
+1. Use simple, clear language and follow the required output language below.
 2. Do not diagnose diseases.
 3. Do not prescribe medication.
 4. Do not recommend stopping or changing medicines.
@@ -3271,6 +3405,10 @@ USER QUESTION:
 
 {user_question}
 """
+
+                chat_prompt += "\n\n" + get_language_instruction(
+                    st.session_state.get("selected_language", "English")
+                )
 
                 try:
 
